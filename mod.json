@@ -17,7 +17,19 @@
 			"name": "Decoration Style",
 			"description": "Which style of decoration to use.",
 			"default": "Clean",
-			"one-of": ["Clean", "Spooky", "Cosmic", "Neon"]
+			"one-of": ["Clean", "Spooky", "Cosmic", "Neon", "Custom"]
+		},
+		"custom-ids": {
+			"type": "string",
+			"name": "Custom Object IDs",
+			"description": "Used when style is Custom. Comma-separated decoration IDs, e.g. 123,456.",
+			"default": ""
+		},
+		"recolor-blocks": {
+			"type": "bool",
+			"name": "Recolor Blocks",
+			"description": "Also recolors blocks and decorations using your level's own colour channels (Object, Player 1, Player 2).",
+			"default": true
 		},
 		"realtime": {
 			"type": "bool",
