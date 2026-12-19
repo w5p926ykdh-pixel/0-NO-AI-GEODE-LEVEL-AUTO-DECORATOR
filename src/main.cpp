@@ -20,8 +20,7 @@ using namespace geode::prelude;
 static bool isSafeDeco(int id) {
     auto frame = ObjectToolbox::sharedState()->intKeyToFrame(id);
     if (std::string_view(frame).empty()) return false;
-    // objectFromString fully initialises the object (createWithKey may not set its type)
-    auto obj = GameObject::objectFromString(fmt::format("1,{},2,0,3,0", id), false);
+    auto obj = GameObject::createWithKey(id);
     if (!obj) return false;
     if (typeinfo_cast<EffectGameObject*>(obj)) return false; // triggers/effects
     return obj->m_objectType == GameObjectType::Decoration;
