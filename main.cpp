@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace geode::prelude;
@@ -30,7 +31,7 @@ static std::vector<int> validIds(std::string const& style) {
     std::vector<int> out;
     for (int id : rawIdsFor(style)) {
         auto frame = ObjectToolbox::sharedState()->intKeyToFrame(id);
-        if (frame && frame[0] != '\0') out.push_back(id);
+        if (!std::string_view(frame).empty()) out.push_back(id);
     }
     return out;
 }
