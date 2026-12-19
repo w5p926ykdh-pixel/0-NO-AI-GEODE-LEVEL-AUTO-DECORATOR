@@ -17,38 +17,58 @@ using namespace geode::prelude;
 // Instead of guessing object IDs, the mod scans the game's objects once and
 // keeps ONLY real decorations (never triggers, hazards, portals or solids).
 // ---------------------------------------------------------------------------
-static bool isSafeDeco(int id) {
+struct PoolInfo { int scanned = 0, frames = 0, effects = 0, decos = 0; };
+static PoolInfo g_pool;
+
+// Test the object through the editor itself (fully initialised), then remove it.
+static bool isSafeDeco(LevelEditorLayer* lel, int id, bool count = false) {
     auto frame = ObjectToolbox::sharedState()->intKeyToFrame(id);
+    if (count) g_pool.scanned++;
     if (std::string_view(frame).empty()) return false;
-    auto obj = GameObject::createWithKey(id);
+    if (count) g_pool.frames++;
+    auto obj = lel->createObject(id, ccp(-5000.f, -5000.f), false);
     if (!obj) return false;
-    if (typeinfo_cast<EffectGameObject*>(obj)) return false; // triggers/effects
-    return obj->m_objectType == GameObjectType::Decoration;
+    bool ok = true;
+    if (typeinfo_cast<EffectGameObject*>(obj)) {
+        ok = false;
+        if (count) g_pool.effects++;
+    } else if (obj->m_objectType != GameObjectType::Decoration) {
+        ok = false;
+    }
+    lel->removeObject(obj, true);
+    if (ok && count) g_pool.decos++;
+    return ok;
 }
 
-static std::vector<int> const& decoPool() {
+static bool g_busy = false; // prevents our own createObject calls from recursing
+
+static std::vector<int> const& decoPool(LevelEditorLayer* lel) {
     static std::vector<int> pool;
     static bool built = false;
-    if (!built) {
+    if (!built && lel) {
         built = true;
+        g_busy = true;
         for (int id = 1; id <= 1500; ++id) {
-            if (isSafeDeco(id)) pool.push_back(id);
+            if (isSafeDeco(lel, id, true)) pool.push_back(id);
         }
+        g_busy = false;
     }
     return pool;
 }
 
-static std::vector<int> parseCustom(std::string const& text) {
+static std::vector<int> parseCustom(LevelEditorLayer* lel, std::string const& text) {
     std::vector<int> out;
     std::string cur;
+    g_busy = true;
     for (char c : text + ",") {
         if (c >= '0' && c <= '9') cur += c;
         else if (!cur.empty()) {
             int id = std::atoi(cur.c_str());
-            if (isSafeDeco(id)) out.push_back(id);
+            if (isSafeDeco(lel, id)) out.push_back(id);
             cur.clear();
         }
     }
+    g_busy = false;
     return out;
 }
 
@@ -57,11 +77,11 @@ static bool isBlock(GameObject* obj) {
     return obj && obj->m_objectType == GameObjectType::Solid;
 }
 
-static std::vector<int> validIds(std::string const& style) {
+static std::vector<int> validIds(LevelEditorLayer* lel, std::string const& style) {
     if (style == "Custom") {
-        return parseCustom(Mod::get()->getSettingValue<std::string>("custom-ids"));
+        return parseCustom(lel, Mod::get()->getSettingValue<std::string>("custom-ids"));
     }
-    auto const& pool = decoPool();
+    auto const& pool = decoPool(lel);
     if (pool.empty()) return {};
     // Each style uses a different quarter of the safe pool.
     size_t q = std::max<size_t>(1, pool.size() / 4);
@@ -81,7 +101,6 @@ static uint32_t hashPos(CCPoint p, int salt = 0) {
 
 struct Stats { int placed = 0, rejected = 0, skipped = 0; };
 static Stats g_stats;
-static bool g_busy = false; // prevents our own createObject calls from recursing
 
 // Grid of block positions so we know which sides of a block are exposed.
 using Grid = std::unordered_set<int64_t>;
@@ -120,7 +139,7 @@ static void decorateAround(LevelEditorLayer* lel, GameObject* base, Grid const& 
     auto style = Mod::get()->getSettingValue<std::string>("style");
     int density = static_cast<int>(Mod::get()->getSettingValue<int64_t>("density"));
     bool recolor = Mod::get()->getSettingValue<bool>("recolor-blocks");
-    auto ids = validIds(style);
+    auto ids = validIds(lel, style);
 
     // 1) Edit the block itself.
     if (recolor) base->updateCustomColorType(blockChannel(style));
@@ -174,8 +193,9 @@ static void decorateAll(LevelEditorLayer* lel) {
     for (auto b : blocks) decorateAround(lel, b, grid);
     auto style = Mod::get()->getSettingValue<std::string>("style");
     FLAlertLayer::create("Auto Decorator",
-        fmt::format("Blocks found: {}\nUsable decorations: {}\nPlaced: {}\nRejected (unsafe): {}\nSkipped: {}",
-            blocks.size(), validIds(style).size(), g_stats.placed, g_stats.rejected, g_stats.skipped),
+        fmt::format("Blocks: {}  Usable decos: {}\nPlaced: {}  Rejected: {}  Skipped: {}\nScanned IDs: {}  With art: {}  Triggers: {}  Decorations: {}",
+            blocks.size(), validIds(lel, style).size(), g_stats.placed, g_stats.rejected, g_stats.skipped,
+            g_pool.scanned, g_pool.frames, g_pool.effects, g_pool.decos),
         "OK")->show();
 }
 
