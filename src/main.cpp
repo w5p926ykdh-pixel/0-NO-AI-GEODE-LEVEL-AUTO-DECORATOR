@@ -3,22 +3,53 @@
 #include <Geode/modify/EditorPauseLayer.hpp>
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <string_view>
+#include <unordered_set>
+#include <cmath>
 #include <vector>
 
 using namespace geode::prelude;
 
 // ---------------------------------------------------------------------------
-// STYLE TABLE - edit the object IDs here to tune each style.
-// Invalid IDs are skipped automatically at runtime (see validIds()).
-// Only use NON-hazard decoration IDs.
+// SAFE DECORATION POOL
+// Instead of guessing object IDs, the mod scans the game's objects once and
+// keeps ONLY real decorations (never triggers, hazards, portals or solids).
 // ---------------------------------------------------------------------------
-static std::vector<int> rawIdsFor(std::string const& style) {
-    if (style == "Spooky") return {18, 19, 20, 21};
-    if (style == "Cosmic") return {1764, 1765, 1766};
-    if (style == "Neon")   return {1006, 1007, 1008};
-    return {18, 19, 20}; // Clean
+static bool isSafeDeco(int id) {
+    auto frame = ObjectToolbox::sharedState()->intKeyToFrame(id);
+    if (std::string_view(frame).empty()) return false;
+    auto obj = GameObject::createWithKey(id);
+    if (!obj) return false;
+    if (typeinfo_cast<EffectGameObject*>(obj)) return false; // triggers/effects
+    return obj->m_objectType == GameObjectType::Decoration;
+}
+
+static std::vector<int> const& decoPool() {
+    static std::vector<int> pool;
+    static bool built = false;
+    if (!built) {
+        built = true;
+        for (int id = 1; id <= 1500; ++id) {
+            if (isSafeDeco(id)) pool.push_back(id);
+        }
+    }
+    return pool;
+}
+
+static std::vector<int> parseCustom(std::string const& text) {
+    std::vector<int> out;
+    std::string cur;
+    for (char c : text + ",") {
+        if (c >= '0' && c <= '9') cur += c;
+        else if (!cur.empty()) {
+            int id = std::atoi(cur.c_str());
+            if (isSafeDeco(id)) out.push_back(id);
+            cur.clear();
+        }
+    }
+    return out;
 }
 
 // Blocks that trigger decoration when placed.
@@ -26,56 +57,118 @@ static bool isBlock(int id) {
     return id == 1 || id == 2 || id == 3 || id == 4 || id == 40;
 }
 
-// Keep only IDs that exist in this GD version.
 static std::vector<int> validIds(std::string const& style) {
-    std::vector<int> out;
-    for (int id : rawIdsFor(style)) {
-        auto frame = ObjectToolbox::sharedState()->intKeyToFrame(id);
-        if (!std::string_view(frame).empty()) out.push_back(id);
+    if (style == "Custom") {
+        return parseCustom(Mod::get()->getSettingValue<std::string>("custom-ids"));
     }
-    return out;
+    auto const& pool = decoPool();
+    if (pool.empty()) return {};
+    // Each style uses a different quarter of the safe pool.
+    size_t q = std::max<size_t>(1, pool.size() / 4);
+    size_t idx = style == "Spooky" ? 1 : style == "Cosmic" ? 2 : style == "Neon" ? 3 : 0;
+    size_t b = std::min(idx * q, pool.size() - 1);
+    size_t e = (idx == 3) ? pool.size() : std::min(b + q, pool.size());
+    return std::vector<int>(pool.begin() + b, pool.begin() + e);
 }
 
-static uint32_t hashPos(CCPoint p) {
+static uint32_t hashPos(CCPoint p, int salt = 0) {
     uint32_t x = static_cast<uint32_t>(static_cast<int>(p.x));
     uint32_t y = static_cast<uint32_t>(static_cast<int>(p.y));
-    uint32_t h = x * 73856093u ^ y * 19349663u;
+    uint32_t h = x * 73856093u ^ y * 19349663u ^ static_cast<uint32_t>(salt) * 83492791u;
     h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
     return h;
 }
 
 static bool g_busy = false; // prevents our own createObject calls from recursing
 
-static void decorateAround(LevelEditorLayer* lel, GameObject* base) {
+// Grid of block positions so we know which sides of a block are exposed.
+using Grid = std::unordered_set<int64_t>;
+static int64_t cellKey(CCPoint p) {
+    int64_t cx = static_cast<int64_t>(std::lround(p.x / 30.f));
+    int64_t cy = static_cast<int64_t>(std::lround(p.y / 30.f));
+    return (cx << 32) ^ (cy & 0xffffffffLL);
+}
+static Grid buildGrid(LevelEditorLayer* lel) {
+    Grid g;
+    if (!lel || !lel->m_objects) return g;
+    for (auto obj : CCArrayExt<GameObject*>(lel->m_objects)) {
+        if (obj && isBlock(obj->m_objectID)) g.insert(cellKey(obj->getPosition()));
+    }
+    return g;
+}
+
+// Which of the level's own colour channels each style uses
+// (1004 = Object, 1005 = Player 1, 1006 = Player 2, 1007 = Light BG).
+static short blockChannel(std::string const& style) {
+    if (style == "Spooky") return 1006;
+    if (style == "Cosmic") return 1005;
+    if (style == "Neon")   return 1005;
+    return 1004;
+}
+static short accentChannel(std::string const& style) {
+    if (style == "Spooky") return 1005;
+    if (style == "Cosmic") return 1006;
+    if (style == "Neon")   return 1006;
+    return 1005;
+}
+
+static void decorateAround(LevelEditorLayer* lel, GameObject* base, Grid const& grid) {
     if (!lel || !base || g_busy) return;
 
     auto style = Mod::get()->getSettingValue<std::string>("style");
     int density = static_cast<int>(Mod::get()->getSettingValue<int64_t>("density"));
+    bool recolor = Mod::get()->getSettingValue<bool>("recolor-blocks");
     auto ids = validIds(style);
+
+    // 1) Edit the block itself.
+    if (recolor) base->updateCustomColorType(blockChannel(style));
+
     if (ids.empty()) return;
 
+    // 2) Decorate every EXPOSED side of the block, facing outward.
+    struct Side { float dx, dy, rot; };
+    static const Side sides[4] = {
+        {0.f,  30.f,   0.f},  // top
+        {30.f,  0.f,  90.f},  // right
+        {0.f, -30.f, 180.f},  // bottom
+        {-30.f, 0.f, 270.f},  // left
+    };
+
     auto pos = base->getPosition();
-    uint32_t h = hashPos(pos);
-    if (static_cast<int>(h % 100) >= density) return;
-
-    int id = ids[(h >> 8) % ids.size()];
-    float dx = (static_cast<int>((h >> 16) % 3) - 1) * 15.f;
-    float dy = 30.f; // sit on top of the block
-
     g_busy = true;
-    lel->createObject(id, pos + ccp(dx, dy), false);
+    for (int i = 0; i < 4; ++i) {
+        CCPoint np = pos + ccp(sides[i].dx, sides[i].dy);
+        if (grid.count(cellKey(np))) continue; // neighbour block here, not exposed
+
+        uint32_t h = hashPos(pos, i + 1);
+        // top edges get decorated a bit more often than the others
+        int chance = (i == 0) ? std::min(100, density + 20) : density;
+        if (static_cast<int>(h % 100) >= chance) continue;
+
+        int id = ids[(h >> 8) % ids.size()];
+        auto deco = lel->createObject(id, np, false);
+        if (!deco) continue;
+        if (typeinfo_cast<EffectGameObject*>(deco) ||
+            deco->m_objectType != GameObjectType::Decoration) {
+            lel->removeObject(deco, true); // never leave triggers or hazards behind
+            continue;
+        }
+        deco->setRotation(sides[i].rot);
+        if (recolor) deco->updateCustomColorType(accentChannel(style));
+    }
     g_busy = false;
 }
 
 static void decorateAll(LevelEditorLayer* lel) {
     if (!lel || !lel->m_objects) return;
+    auto grid = buildGrid(lel);
     std::vector<GameObject*> blocks;
     for (auto obj : CCArrayExt<GameObject*>(lel->m_objects)) {
         if (obj && isBlock(obj->m_objectID)) blocks.push_back(obj);
     }
-    for (auto b : blocks) decorateAround(lel, b);
+    for (auto b : blocks) decorateAround(lel, b, grid);
     FLAlertLayer::create("Auto Decorator",
-        fmt::format("Checked {} blocks.", blocks.size()), "OK")->show();
+        fmt::format("Decorated {} blocks.", blocks.size()), "OK")->show();
 }
 
 // Real-time: decorate whenever the user places a block.
@@ -84,7 +177,8 @@ class $modify(DecoLayer, LevelEditorLayer) {
         auto obj = LevelEditorLayer::createObject(id, pos, undo);
         if (obj && !g_busy && isBlock(id) &&
             Mod::get()->getSettingValue<bool>("realtime")) {
-            decorateAround(this, obj);
+            auto grid = buildGrid(this);
+            decorateAround(this, obj, grid);
         }
         return obj;
     }
