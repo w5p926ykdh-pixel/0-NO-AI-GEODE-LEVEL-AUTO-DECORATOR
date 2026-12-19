@@ -52,9 +52,9 @@ static std::vector<int> parseCustom(std::string const& text) {
     return out;
 }
 
-// Blocks that trigger decoration when placed.
-static bool isBlock(int id) {
-    return id == 1 || id == 2 || id == 3 || id == 4 || id == 40;
+// Anything solid counts as a block (covers every block style, not just IDs 1-4).
+static bool isBlock(GameObject* obj) {
+    return obj && obj->m_objectType == GameObjectType::Solid;
 }
 
 static std::vector<int> validIds(std::string const& style) {
@@ -92,7 +92,7 @@ static Grid buildGrid(LevelEditorLayer* lel) {
     Grid g;
     if (!lel || !lel->m_objects) return g;
     for (auto obj : CCArrayExt<GameObject*>(lel->m_objects)) {
-        if (obj && isBlock(obj->m_objectID)) g.insert(cellKey(obj->getPosition()));
+        if (isBlock(obj)) g.insert(cellKey(obj->getPosition()));
     }
     return g;
 }
@@ -164,7 +164,7 @@ static void decorateAll(LevelEditorLayer* lel) {
     auto grid = buildGrid(lel);
     std::vector<GameObject*> blocks;
     for (auto obj : CCArrayExt<GameObject*>(lel->m_objects)) {
-        if (obj && isBlock(obj->m_objectID)) blocks.push_back(obj);
+        if (isBlock(obj)) blocks.push_back(obj);
     }
     for (auto b : blocks) decorateAround(lel, b, grid);
     FLAlertLayer::create("Auto Decorator",
@@ -175,7 +175,7 @@ static void decorateAll(LevelEditorLayer* lel) {
 class $modify(DecoLayer, LevelEditorLayer) {
     GameObject* createObject(int id, CCPoint pos, bool undo) {
         auto obj = LevelEditorLayer::createObject(id, pos, undo);
-        if (obj && !g_busy && isBlock(id) &&
+        if (obj && !g_busy && isBlock(obj) &&
             Mod::get()->getSettingValue<bool>("realtime")) {
             auto grid = buildGrid(this);
             decorateAround(this, obj, grid);
