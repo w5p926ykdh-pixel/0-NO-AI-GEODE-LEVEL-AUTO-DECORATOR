@@ -184,28 +184,39 @@ class $modify(DecoLayer, LevelEditorLayer) {
     }
 };
 
-// Menu: buttons on the editor pause screen.
+// Menu: one small round button on the editor pause screen.
 class $modify(DecoPause, EditorPauseLayer) {
     bool init(LevelEditorLayer* lel) {
         if (!EditorPauseLayer::init(lel)) return false;
 
         auto win = CCDirector::get()->getWinSize();
+
+        CCSprite* icon = CCSprite::createWithSpriteFrameName("GJ_paintBtn_001.png");
+        CCNode* spr = nullptr;
+        if (icon) {
+            spr = CircleButtonSprite::create(icon, CircleBaseColor::Green, CircleBaseSize::Medium);
+        } else {
+            spr = ButtonSprite::create("Deco", 40, true, "bigFont.fnt", "GJ_button_01.png", 30.f, 0.6f);
+        }
+
+        auto btn = CCMenuItemExt::createSpriteExtra(spr, [this](CCObject*) {
+            auto style = Mod::get()->getSettingValue<std::string>("style");
+            createQuickPopup(
+                "Auto Decorator",
+                fmt::format("Style: <cy>{}</c>\nDecorate every block in this level?", style),
+                "Settings", "Decorate",
+                [this](FLAlertLayer*, bool decorate) {
+                    if (decorate) decorateAll(m_editorLayer);
+                    else openSettingsPopup(Mod::get(), false);
+                }
+            );
+        });
+        btn->setID("decorate-button"_spr);
+
         auto menu = CCMenu::create();
-        menu->setPosition({win.width - 70.f, 70.f});
-        menu->setLayout(ColumnLayout::create()->setAxisReverse(true));
-
-        auto styleBtn = CCMenuItemExt::createSpriteExtra(
-            ButtonSprite::create("Deco Style"), [](CCObject*) {
-                openSettingsPopup(Mod::get(), false);
-            });
-        auto allBtn = CCMenuItemExt::createSpriteExtra(
-            ButtonSprite::create("Decorate All"), [this](CCObject*) {
-                decorateAll(m_editorLayer);
-            });
-
-        menu->addChild(allBtn);
-        menu->addChild(styleBtn);
-        menu->updateLayout();
+        menu->setID("decorate-menu"_spr);
+        menu->addChild(btn);
+        menu->setPosition({win.width - 38.f, 38.f});
         this->addChild(menu);
         return true;
     }
