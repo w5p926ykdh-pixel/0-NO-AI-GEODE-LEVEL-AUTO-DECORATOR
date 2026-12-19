@@ -1,50 +1,39 @@
 {
-	"geode": "6.0.0",
-	"gd": {
-		"win": "2.2091",
-		"android": "2.2091",
-		"mac": "2.2091",
-		"ios": "2.2091"
-	},
-	"id": "zacino.auto-decorator",
-	"name": "Zacino's Auto Decorator",
-	"version": "v1.0.0",
-	"developer": "Zacino",
-	"description": "Decorates your level automatically, live while you build, in the style you pick.",
-	"settings": {
-		"style": {
-			"type": "string",
-			"name": "Decoration Style",
-			"description": "Which style of decoration to use.",
-			"default": "Clean",
-			"one-of": ["Clean", "Spooky", "Cosmic", "Neon", "Custom"]
-		},
-		"custom-ids": {
-			"type": "string",
-			"name": "Custom Object IDs",
-			"description": "Used when style is Custom. Comma-separated decoration IDs, e.g. 123,456.",
-			"default": ""
-		},
-		"recolor-blocks": {
-			"type": "bool",
-			"name": "Recolor Blocks",
-			"description": "Also recolors blocks and decorations using your level's own colour channels (Object, Player 1, Player 2).",
-			"default": true
-		},
-		"realtime": {
-			"type": "bool",
-			"name": "Real-time Decorating",
-			"description": "Decorate automatically whenever you place a block.",
-			"default": true
-		},
-		"density": {
-			"type": "int",
-			"name": "Density (%)",
-			"description": "Chance that a block gets decorated.",
-			"default": 60,
-			"min": 5,
-			"max": 100,
-			"control": { "slider": true }
-		}
-	}
+ "geode": "6.0.0",
+ "gd": {
+  "win": "2.2091",
+  "android": "2.2091",
+  "mac": "2.2091",
+  "ios": "2.2091"
+ },
+ "id": "zacino.auto-decorator",
+ "name": "Zacino's Auto Decorator",
+ "version": "v1.0.0",
+ "developer": "Zacino",
+ "description": "Decorate one block by hand, tap Learn, then Apply to copy that style onto every block in your level.",
+ "settings": {
+  "density": {
+   "type": "int",
+   "name": "Density (%)",
+   "description": "Chance that an open block side gets the learned decoration.",
+   "default": 100,
+   "min": 5,
+   "max": 100,
+   "control": {
+    "slider": true
+   }
+  },
+  "learned-side-only": {
+   "type": "bool",
+   "name": "Learned Side Only",
+   "description": "Only decorate the same side you decorated by hand (for example only the tops of blocks).",
+   "default": false
+  },
+  "realtime": {
+   "type": "bool",
+   "name": "Real-time Decorating",
+   "description": "Automatically apply the learned style to each block you place.",
+   "default": false
+  }
+ }
 }
