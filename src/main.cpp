@@ -20,7 +20,8 @@ using namespace geode::prelude;
 static bool isSafeDeco(int id) {
     auto frame = ObjectToolbox::sharedState()->intKeyToFrame(id);
     if (std::string_view(frame).empty()) return false;
-    auto obj = GameObject::createWithKey(id);
+    // objectFromString fully initialises the object (createWithKey may not set its type)
+    auto obj = GameObject::objectFromString(fmt::format("1,{},2,0,3,0", id), false);
     if (!obj) return false;
     if (typeinfo_cast<EffectGameObject*>(obj)) return false; // triggers/effects
     return obj->m_objectType == GameObjectType::Decoration;
@@ -79,6 +80,8 @@ static uint32_t hashPos(CCPoint p, int salt = 0) {
     return h;
 }
 
+struct Stats { int placed = 0, rejected = 0, skipped = 0; };
+static Stats g_stats;
 static bool g_busy = false; // prevents our own createObject calls from recursing
 
 // Grid of block positions so we know which sides of a block are exposed.
@@ -138,12 +141,12 @@ static void decorateAround(LevelEditorLayer* lel, GameObject* base, Grid const& 
     g_busy = true;
     for (int i = 0; i < 4; ++i) {
         CCPoint np = pos + ccp(sides[i].dx, sides[i].dy);
-        if (grid.count(cellKey(np))) continue; // neighbour block here, not exposed
+        if (grid.count(cellKey(np))) { g_stats.skipped++; continue; } // neighbour block here
 
         uint32_t h = hashPos(pos, i + 1);
         // top edges get decorated a bit more often than the others
         int chance = (i == 0) ? std::min(100, density + 20) : density;
-        if (static_cast<int>(h % 100) >= chance) continue;
+        if (static_cast<int>(h % 100) >= chance) { g_stats.skipped++; continue; }
 
         int id = ids[(h >> 8) % ids.size()];
         auto deco = lel->createObject(id, np, false);
@@ -151,8 +154,10 @@ static void decorateAround(LevelEditorLayer* lel, GameObject* base, Grid const& 
         if (typeinfo_cast<EffectGameObject*>(deco) ||
             deco->m_objectType != GameObjectType::Decoration) {
             lel->removeObject(deco, true); // never leave triggers or hazards behind
+            g_stats.rejected++;
             continue;
         }
+        g_stats.placed++;
         deco->setRotation(sides[i].rot);
         if (recolor) deco->updateCustomColorType(accentChannel(style));
     }
@@ -166,9 +171,13 @@ static void decorateAll(LevelEditorLayer* lel) {
     for (auto obj : CCArrayExt<GameObject*>(lel->m_objects)) {
         if (isBlock(obj)) blocks.push_back(obj);
     }
+    g_stats = Stats{};
     for (auto b : blocks) decorateAround(lel, b, grid);
+    auto style = Mod::get()->getSettingValue<std::string>("style");
     FLAlertLayer::create("Auto Decorator",
-        fmt::format("Decorated {} blocks.", blocks.size()), "OK")->show();
+        fmt::format("Blocks found: {}\nUsable decorations: {}\nPlaced: {}\nRejected (unsafe): {}\nSkipped: {}",
+            blocks.size(), validIds(style).size(), g_stats.placed, g_stats.rejected, g_stats.skipped),
+        "OK")->show();
 }
 
 // Real-time: decorate whenever the user places a block.
